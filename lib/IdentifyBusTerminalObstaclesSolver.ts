@@ -1,5 +1,6 @@
 import { BaseSolver } from "@tscircuit/solver-utils"
 import type { GraphicsObject, Rect } from "graphics-debug"
+import { clusterBusTerminalObstacles } from "./clusterBusTerminalObstacles"
 
 export type XYPoint = {
   x: number
@@ -138,114 +139,6 @@ const getConnectedBusObstacleIndices = (
   }
 
   return connectedObstacleIndices
-}
-
-const getFarthestPair = (
-  obstacles: BusObstacle[],
-  candidateObstacleIndices: number[],
-): [number, number] => {
-  let farthestPair: [number, number] = [
-    candidateObstacleIndices[0]!,
-    candidateObstacleIndices[1]!,
-  ]
-  let farthestDistance = Number.NEGATIVE_INFINITY
-
-  for (let indexA = 0; indexA < candidateObstacleIndices.length; indexA += 1) {
-    for (
-      let indexB = indexA + 1;
-      indexB < candidateObstacleIndices.length;
-      indexB += 1
-    ) {
-      const obstacleIndexA = candidateObstacleIndices[indexA]!
-      const obstacleIndexB = candidateObstacleIndices[indexB]!
-      const distance = getSquaredDistance(
-        obstacles[obstacleIndexA]!.center,
-        obstacles[obstacleIndexB]!.center,
-      )
-
-      if (distance > farthestDistance) {
-        farthestDistance = distance
-        farthestPair = [obstacleIndexA, obstacleIndexB]
-      }
-    }
-  }
-
-  return farthestPair
-}
-
-const fallbackSplitCandidateObstacles = (
-  obstacles: BusObstacle[],
-  candidateObstacleIndices: number[],
-): [number[], number[]] => {
-  const sortedObstacleIndices = candidateObstacleIndices
-    .slice()
-    .sort((obstacleIndexA, obstacleIndexB) =>
-      comparePointsLexicographically(
-        obstacles[obstacleIndexA]!.center,
-        obstacles[obstacleIndexB]!.center,
-      ),
-    )
-  const midpoint = Math.floor(sortedObstacleIndices.length / 2)
-  return [
-    sortObstacleIndices(sortedObstacleIndices.slice(0, midpoint)),
-    sortObstacleIndices(sortedObstacleIndices.slice(midpoint)),
-  ]
-}
-
-const clusterCandidateObstacles = (
-  obstacles: BusObstacle[],
-  candidateObstacleIndices: number[],
-): [number[], number[]] => {
-  if (candidateObstacleIndices.length === 2) {
-    return [[candidateObstacleIndices[0]!], [candidateObstacleIndices[1]!]]
-  }
-
-  const [seedA, seedB] = getFarthestPair(obstacles, candidateObstacleIndices)
-  let centroidA = obstacles[seedA]!.center
-  let centroidB = obstacles[seedB]!.center
-  let clusterA: number[] = []
-  let clusterB: number[] = []
-  let previousSignature = ""
-
-  for (
-    let iteration = 0;
-    iteration < MAX_CLUSTERING_ITERATIONS;
-    iteration += 1
-  ) {
-    clusterA = []
-    clusterB = []
-
-    for (const obstacleIndex of candidateObstacleIndices) {
-      const obstacle = obstacles[obstacleIndex]!
-      const distanceToA = getSquaredDistance(obstacle.center, centroidA)
-      const distanceToB = getSquaredDistance(obstacle.center, centroidB)
-
-      if (distanceToA <= distanceToB) {
-        clusterA.push(obstacleIndex)
-      } else {
-        clusterB.push(obstacleIndex)
-      }
-    }
-
-    if (clusterA.length === 0 || clusterB.length === 0) {
-      return fallbackSplitCandidateObstacles(
-        obstacles,
-        candidateObstacleIndices,
-      )
-    }
-
-    const nextSignature = `${sortObstacleIndices(clusterA).join(",")}|${sortObstacleIndices(clusterB).join(",")}`
-    centroidA = computeCentroid(obstacles, clusterA)
-    centroidB = computeCentroid(obstacles, clusterB)
-
-    if (nextSignature === previousSignature) {
-      break
-    }
-
-    previousSignature = nextSignature
-  }
-
-  return [sortObstacleIndices(clusterA), sortObstacleIndices(clusterB)]
 }
 
 const createObstacleRects = (
@@ -397,10 +290,11 @@ export class IdentifyBusTerminalObstaclesSolver extends BaseSolver {
       return
     }
 
-    const [clusterAIndices, clusterBIndices] = clusterCandidateObstacles(
-      this.inputProblem.obstacles,
-      this.candidateObstacleIndices,
-    )
+    const [clusterAIndices, clusterBIndices] = clusterBusTerminalObstacles({
+      obstacles: this.inputProblem.obstacles,
+      candidateObstacleIndices: this.candidateObstacleIndices,
+      connectionPatches: this.inputProblem.bus.connectionPatches,
+    })
     const clusterA = {
       obstacleIndices: clusterAIndices,
       centroid: computeCentroid(this.inputProblem.obstacles, clusterAIndices),
